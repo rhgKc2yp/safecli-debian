@@ -1,141 +1,167 @@
-# safecli — Debian sid edition
+# safecli-debian
 
-Run unfamiliar CLI tools in **rootless Podman** with three isolation profiles. All images use the [Debian Docker Official Image](https://hub.docker.com/_/debian) (`docker.io/library/debian:sid`), include the original project's focused multi-language CLI toolchain, and enable container networking by default. This is the Debian sid counterpart of [podman-safecli](https://github.com/rhgKc2yp/podman-safecli), retaining its launcher, isolation profiles, persistence model and publishing gates.
+Run unfamiliar command-line tools in a rootless Podman container instead of installing them on your host. Includes common CLI tools and development runtimes from Debian sid, with a choice of isolation profiles.
 
-| Profile | Isolation and tools | Memory | PIDs |
+Linux · amd64 / arm64
+
+## Quick start
+
+You'll need Git, rootless Podman, cgroup v2, user namespaces and `pasta` (usually provided by the `passt` package).
+
+Run these commands on your Linux host as a regular user, not with `sudo`. No local image build is needed.
+
+```sh
+git clone https://github.com/rhgKc2yp/safecli-debian.git
+cd safecli-debian
+podman pull ghcr.io/rhgkc2yp/safecli-debian-strict:latest
+export IMAGE_PREFIX=ghcr.io/rhgkc2yp/safecli-debian
+./safecli.sh strict demo
+```
+
+If your host shell is fish, use `set -gx IMAGE_PREFIX ghcr.io/rhgkc2yp/safecli-debian` instead of `export`.
+
+You're now in a fish shell inside the `demo` sandbox. Try `python --version` or `node --version`. Type `exit` to return to the host.
+
+To run a command without opening a shell:
+
+```sh
+./safecli.sh strict demo python --version
+```
+
+The same profile and name reopen an existing sandbox with its files and installed tools. Choose a different name for a separate workspace.
+
+## Choose a profile
+
+| Profile | Use when | Memory | PID limit |
 | --- | --- | ---: | ---: |
-| `strict` | Read-only root filesystem, general-purpose CLI toolchain, no host-directory mounts | 1.5 GiB | 192 |
-| `usb` | As above, plus one explicitly allowed USB/serial device | 1.5 GiB | 192 |
-| `nested` | Bubblewrap support; seccomp unconfined **only** for this profile | 3 GiB | 384 |
+| `strict` | Ordinary CLI tools; read-only root filesystem | 1.5 GiB | 192 |
+| `usb` | A tool needs one USB, serial or hidraw device | 1.5 GiB | 192 |
+| `nested` | A tool needs Bubblewrap; writable root filesystem and unconfined seccomp | 3 GiB | 384 |
 
-All profiles use `pasta` networking, `--cap-drop=ALL`, `no-new-privileges`, private namespaces, a 2-CPU limit and a persistent named `/work` volume. No host home directory, SSH agent, display or Podman socket is shared. Use `NETWORK=none` to disable networking when creating a container. Networking permits outbound traffic (including reachable LAN hosts): this is **not** a guarantee that untrusted programs are safe. USB access and the relaxed nested profile increase risk.
+Start with `strict`. The other profiles reduce isolation. All three are limited to two CPUs.
 
-## Preinstalled CLI software
+Networking is enabled by default. To create a sandbox without networking:
 
-All three images install the same focused toolchain from [scripts/install-cli-toolchain.sh](scripts/install-cli-toolchain.sh). It covers the core Node.js, Python, Rust and Go CLI workflows without bundling unrelated runtimes. Compiler packages still increase image size and the number of components to monitor for vulnerabilities.
+```sh
+NETWORK=none ./safecli.sh strict offline
+```
 
-| Area | Packages / available commands |
+For USB access, pull the USB image and specify the device on your host (requires crun and device access permissions):
+
+```sh
+podman pull ghcr.io/rhgkc2yp/safecli-debian-usb:latest
+USB_DEVICE=/dev/ttyUSB0 ./safecli.sh usb serial
+```
+
+For tools that need nested user namespaces:
+
+```sh
+podman pull ghcr.io/rhgkc2yp/safecli-debian-nested:latest
+./safecli.sh nested sandbox
+```
+
+Nested sandbox support depends on your host's kernel and security policy.
+
+## What's included
+
+- Fish (default shell), Bash and Nano
+- Git, SSH client, curl, wget, jq, ripgrep and archive tools
+- Node.js, npm and Corepack (pnpm and Yarn shims)
+- Python 3, pip, venv, virtualenv, pipx and uv
+- Rust, Cargo, Go, GCC, Make and CMake
+
+Package versions follow Debian sid; uv is installed from PyPI. Corepack may download pnpm or Yarn on first use.
+
+## Files and tools
+
+The sandbox's home directory is `/work`, backed by a dedicated Podman volume. Your host home directory is not mounted.
+
+Copy a local file into your sandbox or retrieve a result from it (on the host):
+
+```sh
+podman cp ./my-tool safecli-strict-demo:/work/my-tool
+./safecli.sh strict demo /work/my-tool --help
+podman cp safecli-strict-demo:/work/output.txt ./output.txt
+```
+
+System directories in `strict` and `usb` are read-only. Install additional tools inside the sandbox under `/work`:
+
+```sh
+npm install -g typescript
+
+python -m venv /work/venv
+/work/venv/bin/pip install httpie
+
+cargo install just
+go install golang.org/x/tools/cmd/goimports@latest
+```
+
+The npm, pipx, Cargo and Go user bin directories are on `PATH`. To activate the Python environment in fish, run `source /work/venv/bin/activate.fish`. Recreate the venv if an image update changes the Python major/minor version.
+
+If a tool needs to execute temporary files, use a location under `/work` rather than the non-executable `/tmp` in `strict` and `usb`:
+
+```fish
+mkdir -p /work/tmp
+set -gx TMPDIR /work/tmp
+```
+
+## Manage sandboxes
+
+Exiting a shell leaves the container running.
+
+```sh
+podman ps -a
+podman stop safecli-strict-demo
+./safecli.sh strict demo
+```
+
+### Update
+
+Pull the latest image and recreate the container. Restarting alone does not apply image updates.
+
+```sh
+podman pull ghcr.io/rhgkc2yp/safecli-debian-strict:latest
+podman stop safecli-strict-demo
+podman rm safecli-strict-demo
+./safecli.sh strict demo
+```
+
+The `/work` volume is kept. Networking, USB device selection and image selection are fixed when a container is created. Use a new name or recreate the container to change them.
+
+### Delete
+
+Remove the container as above, then remove its volume **only if you no longer need its files**:
+
+```sh
+podman volume rm safecli-vol-strict-demo
+```
+
+## Reference
+
+```text
+./safecli.sh {strict|usb|nested} NAME [COMMAND [ARG...]]
+```
+
+| Variable | Purpose |
 | --- | --- |
-| Shells / editor | Debian `bash`, `fish` (default interactive shell) and `nano`, all from the official Debian sid repository |
-| Download, source, TLS | `curl`, `wget`, `ca-certificates`, `openssl`, `git`, `openssh-client` |
-| UNIX, archives, text | `coreutils`, `findutils`, `diffutils`, `grep`, `sed`, `gawk`, `which` (from Debian's essential `debianutils`), `file`, `less`, `procps`, `util-linux`, `tar`, `gzip`, `bzip2`, `xz-utils`, `zstd`, `zip`, `unzip`, `patch`, `jq`, `ripgrep` |
-| Node.js / TypeScript | Debian `nodejs`, `npm`, `libnode-dev`, `node-corepack` (`corepack`, `pnpm`, `yarn` shims); Debian sid currently has **Node.js 24.x** and **npm 12.x** rather than the Fedora edition's Node 26/npm 11 |
-| Python | `python3`, `python-is-python3` (`python` → `python3`), `python3-pip`, `python3-dev`, `python3-venv`, `python3-virtualenv`, `pipx`; `uv` installed in an isolated global pipx environment (not packaged as a Debian CLI); also `python -m venv` |
-| Rust / Go | `rustc`, `cargo`, `golang` (`go`, `gofmt`) |
-| Native builds | `gcc`, `g++`, `make`, `cmake`, `pkg-config`, `libssl-dev`, `libffi-dev`, `zlib1g-dev` |
+| `IMAGE_PREFIX` | Use `ghcr.io/rhgkc2yp/safecli-debian` for the published images |
+| `IMAGE_TAG` | Image tag (default: `latest`) |
+| `IMAGE` | Exact image reference (overrides prefix and tag) |
+| `NETWORK` | `pasta` (default), `slirp4netns` or `none` |
+| `USB_DEVICE` | Device path when creating a USB sandbox |
 
-The `usb` profile additionally has `usbutils`, `libusb-1.0-0`, `libusb-1.0-0-dev`; the `nested` profile additionally has `bubblewrap` (the shared list already includes `util-linux`). Debian package upgrades and installations run during uncached builds using `apt-get` with `--no-install-recommends`, and required CLI commands are checked. Debian sid currently packages Node 24/npm 12, so the build does **not** add NodeSource, Fedora repositories or other Node runtimes. The build does **not** contact the npm registry. Debian sid does **not** publish the executable `uv` package; only the unrelated `python3-uv-build` backend is present. To keep the original `uv` CLI without a new system package, the build runs `pipx install --global uv` once, fetching the application from PyPI into pipx's isolated global environment. The exact uv build can vary between uncached runs.
+Set `IMAGE_PREFIX` again in each new host terminal. The launcher does not pull images automatically.
 
-Fish is installed and updated together with the other Debian sid packages using `apt-get`. No additional fish-specific repository, signing key or version pin is configured. Because Debian sid has no separate security-updates pocket like stable releases, the build upgrades available packages and fails if any upgrades remain pending; Trivy additionally scans the resulting image for fixable HIGH/CRITICAL vulnerabilities. Corepack can download project-selected pnpm/Yarn versions at **runtime**.
+If `/work` is not writable, remove and recreate the container while keeping its named volume.
 
-The launcher opens **fish by default** when no command is provided (`/bin/sh` remains available explicitly). The image also sets `SHELL=/usr/bin/fish` and uses fish as its default image command. All package-manager user installs belong under the **persistent, writable `/work` named volume**, since the system directories are read-only in `strict` and `usb`. The launcher sets `HOME=/work`, `XDG_CONFIG_HOME=/work/.config`, and `XDG_DATA_HOME=/work/.local/share` so fish history and configuration are stored on that volume:
+Want to build your own image? See [Building locally](docs/build.md).
 
-| Ecosystem | Persistent location | How to install |
-| --- | --- | --- |
-| npm global tools | `/work/.npm-global` (`NPM_CONFIG_PREFIX`) | `npm install -g <package>` |
-| Python packages | `/work/venv` (create once after container startup) | `/work/venv/bin/pip install <package>` |
-| Cargo tools | `/work/.cargo` (`CARGO_HOME`) | `cargo install <package>` |
-| Go tools | `/work/go` (`GOPATH`, `GOBIN=/work/go/bin`) | `go install example.com/tool@latest` |
+## Security
 
-The image adds `/work/.npm-global/bin`, `/work/.cargo/bin` and `/work/go/bin` to `PATH`. It also retains `/work/.local/bin` for `pipx`, `uv` and npm tools installed with the old prefix. System directories precede these user-writable directories in `PATH`, so user-installed commands do not accidentally override core system commands. You do **not** need to run `npm config set prefix` or export paths in fish; the image configures them already.
+Containers share the host kernel. No host home directory, SSH agent, display or Podman socket is shared, but programs can access everything in their own `/work` volume and reach the local network by default. Keep secrets out of the sandbox and use a VM for high-risk software.
 
-Create the Python virtual environment **after** the `/work` volume is mounted, not while building the image, because the mount hides image-layer files at `/work`. For example:
-
-```sh
-./safecli.sh strict python-demo python3 -m venv /work/venv
-./safecli.sh strict python-demo /work/venv/bin/pip install some-package
-./safecli.sh strict shell-demo                   # opens fish
-./safecli.sh strict shell-demo nano /work/note.txt
-./safecli.sh strict js-demo npm config get prefix  # /work/.npm-global
-./safecli.sh strict js-demo node --version
-./safecli.sh strict rust-demo cargo --version
-./safecli.sh strict go-demo go version
-```
-
-Python's system environment is distribution-managed: install Python dependencies into the `/work/venv` environment, through `pipx`, or with `uv`, instead of `pip install` into system Python. You can activate the venv in fish with `source /work/venv/bin/activate.fish`, or call its binaries directly. Recreate a persisted venv if a later image changes the major/minor Python version. In `strict`/`usb`, the root filesystem is read-only and `/tmp` is `noexec`; tools that need executable temporary files can use a writable directory under `/work` (for example `mkdir -p /work/tmp` then `set -gx TMPDIR /work/tmp` in fish). Only `/work` persists. Other runtimes (Ruby, PHP, Lua, Java, .NET, Dart, etc.) are deliberately omitted; install them in a separate image when a project needs one. Builds may exhaust the default memory/PID limits, especially for large Rust/Go projects.
-
-## Requirements and usage
-
-Linux, rootless Podman, working cgroup v2/user namespaces and `pasta` (typically the `passt` package) are required. Run as a regular user, **not `sudo`**. USB mode also needs `crun` and host device permissions.
-
-Build locally (fresh Debian sid and apt updates). The launcher uses these images when a matching GHCR image is not present; set `IMAGE_PREFIX=localhost/safecli-debian` to explicitly select your local build when both are available:
-
-```sh
-podman build --pull=always --no-cache -f Containerfile.strict -t localhost/safecli-debian-strict:latest .
-podman build --pull=always --no-cache -f Containerfile.usb -t localhost/safecli-debian-usb:latest .
-podman build --pull=always --no-cache -f Containerfile.nested -t localhost/safecli-debian-nested:latest .
-chmod +x safecli.sh
-./safecli.sh strict trial  # opens fish
-podman cp ./unknown-cli safecli-strict-trial:/work/unknown-cli
-./safecli.sh strict trial /work/unknown-cli --help
-```
-
-For published GHCR images, **pull and run directly**. The launcher automatically picks the locally downloaded image for the selected profile:
-
-```sh
-podman pull ghcr.io/rhgkc2yp/podman-safecli-debian-strict:latest
-./safecli.sh strict trial
-```
-
-For the other profiles, pull `ghcr.io/rhgkc2yp/podman-safecli-debian-usb:latest` or `ghcr.io/rhgkc2yp/podman-safecli-debian-nested:latest` first. These GHCR names are **publication targets**, not a claim that images have already been published. No `IMAGE_PREFIX` export is required if you publish under the matching owner/repository; for another owner or repository, set `IMAGE_PREFIX=ghcr.io/OWNER/REPO`. The preference is **GHCR if present, otherwise a local `localhost/safecli-debian` build**. Explicit `IMAGE` or `IMAGE_PREFIX` overrides this selection. Images are never pulled automatically by the launcher.
-
-Other profile examples:
-
-```sh
-USB_DEVICE=/dev/bus/usb/001/005 ./safecli.sh usb device-test
-./safecli.sh nested nested-test bwrap --help
-NETWORK=none ./safecli.sh strict offline-test
-```
-
-`usb` allows only specified USB/serial/hidraw character devices; SELinux may still restrict device access. Nested user namespaces depend on host kernel/LSM settings and may not work on every host. For exact image selection, use `IMAGE='ghcr.io/rhgkc2yp/podman-safecli-debian-strict@sha256:REPLACE_WITH_64_HEX_DIGEST'`; `IMAGE_TAG` and `IMAGE_PREFIX` are alternatives. The launcher uses `--pull=never`: pull the image explicitly before creating a sandbox.
-
-Containers and their `/work` volumes persist. The launcher uses Podman's `:U` mount option to correct ownership of the **dedicated named volume** for the container's unprivileged UID/GID, and checks that `/work` can actually be written before running a CLI. `:U` recursively changes file ownership within that Podman-managed volume at container creation, so reopening a large existing volume can be slow; it does **not** bind-mount your host home directory. If fish reports `Permission denied` for `/work/.config` or `/work/.local/share`, exit fish, then remove and recreate **only the container** with this updated launcher. Preserve the named volume. Since unknown CLI tools can read `/work`, do not store secrets or sensitive shell commands there.
-
-To apply a new image, **recreate the container**; restarting it is not enough. Do not delete the named volume unless you want to delete its data:
-
-```sh
-podman stop safecli-strict-trial
-podman rm safecli-strict-trial
-podman pull ghcr.io/rhgkc2yp/podman-safecli-debian-strict:latest
-./safecli.sh strict trial
-# optional cleanup of data, irreversible: podman volume rm safecli-vol-strict-trial
-```
-
-Creation-time settings, including networking and USB device selection, cannot be changed by simply rerunning the launcher against an existing container.
-
-## GHCR publishing and supply-chain security
-
-Commit this project (including `.github/`) to a GitHub repository with default branch `main`. The [workflow](.github/workflows/publish-ghcr.yml) publishes three separate multi-platform images (`linux/amd64`, `linux/arm64`) on pushes to `main`, `v*` tags, manual runs, and **approximately every three days** (04:23 UTC on days 1, 4, 7, ...; not exactly every 72 hours). Pull requests run script and workflow validation; [PR image build](.github/workflows/pr-build.yml) also builds the `strict` image for `linux/amd64` when build-related files change, without publishing it. Set the GHCR package visibility to **Public** if anonymous pulls are desired; existing packages may need Actions write permission. Publishing uses `GITHUB_TOKEN`, with no PAT or long-lived signing key.
-
-Each publication follows this sequence:
-
-1. Fetch `debian:sid`, run `apt-get update` and `full-upgrade`, install the CLI toolchain (including Debian's `fish`), and reject packages still pending an upgrade. A failed package operation blocks the build. Both architectures build **without layer cache**. Buildx attaches architecture-aware OCI SBOM metadata.
-2. Push a **uniquely named candidate** image; Trivy scans **both** architectures, and blocks normal tag promotion for **fixable HIGH or CRITICAL** vulnerabilities or scan errors, with one narrow, temporary exception. Scan JSON reports (including ignored-by-gate findings) are saved unchanged as Actions artifacts. Candidates may remain in GHCR even if rejected; they are **not** release-approved. Trivy recognizes Debian packages, but neither apt's pending-upgrade check nor Trivy provides a full guarantee of safety: vulnerabilities without published fixes or scanner coverage can still be missed.
-   **Temporary false-positive exception:** Trivy may report `CVE-2025-47273` against `setuptools 70.3.0` from pip's bundled `pip/_vendor/bom.cdx.json`, despite pip only vendoring `pkg_resources` and not the vulnerable `setuptools/package_index.py` ([upstream Trivy discussion](https://github.com/aquasecurity/trivy/discussions/11031)). The workflow keeps full raw scan reports and the read-only `scripts/verify-trivy-setuptools.py` gate accepts **only** this exact `python-pkg` / SBOM-derived finding, **only** after confirming inside the actual image that no vulnerable setuptools installation or matching vulnerable vendored source exists. All other findings, verification failures, and scan errors still block publication. No Trivy ignore file, SBOM exclusion or container package changes are used.
-   Trivy is pinned to a reviewed version, with newer releases flagged by the weekly CI tool check. The existing every-third-calendar-day schedule (`23 4 */3 * *`, UTC) rechecks the pinned scanner against fresh images; after a reviewed Trivy update no longer reports the false finding, **no exception is applied**. The gate writes its per-architecture decision to the Actions run summary and logs. The conditional exception code can be deleted after upstream behavior is confirmed stable; it does not remain as an unconditional suppression.
-3. Generate full downloadable SPDX JSON SBOMs for amd64 and arm64, without trimming packages or file information. GitHub's standard `sbom-path` attestation has a 16 MiB input limit, so the workflow instead attests the **full SBOM files themselves** as provenance subjects and publishes a small, custom SHA-256 digest-manifest attestation bound to the multi-arch OCI image digest in GitHub and GHCR. This is **not** a native SPDX SBOM predicate. Buildx also attaches its SBOM metadata to the image digest.
-4. **Cosign keyless-sign** the digest using GitHub OIDC and verify the expected workflow identity. Only after all checks pass, advance `:latest` (on `main`), a unique `:build-<run_id>-<attempt>` tag, or `:vX.Y.Z` (on a release-tag run). The Actions summary records each digest.
-
-`latest` and version tags are **not immutable** in GHCR. For repeatable use, pin `@sha256:<digest>` and verify the signed identity and provenance. A candidate tag is publicly pullable if the package is public, but never selected by `latest` if checks fail. Existing containers do **not** update on a registry push.
-
-**CI tool updates:** [Dependabot](.github/dependabot.yml) checks GitHub Actions dependencies weekly, including the SHA-pinned `zizmor` action. ShellCheck is supplied by the GitHub-hosted runner image. The [weekly CI tool check](.github/workflows/check-ci-tools.yml) separately checks the pinned Trivy and actionlint executable versions against their latest stable GitHub releases; it opens or updates an issue when a newer version is available, then closes the issue once the pin catches up. It does not automatically change workflow files. Maintainers must review releases and update pins before merging.
-
-**GHCR retention:** [GHCR cleanup](.github/workflows/prune-ghcr.yml) runs daily at 09:47 UTC and removes image/package versions older than **seven days** across the `strict`, `usb` and `nested` packages. It preserves the version carrying `latest` and all versions younger than seven days; if `latest` is missing, ambiguous, or at least seven days old, it skips that package to protect the last known good image. Up to 50 older versions per package are removed per run. **This also deletes old `v*`, `build-*` and `candidate-*` tags, untagged versions, and their associated registry data; references to old digests and their GHCR-hosted signatures/attestations may stop working.** GitHub Actions artifacts retain their independent 30-day period. Manual *Actions → Prune old GHCR image versions → Run workflow* runs in dry-run mode by default; uncheck **dry_run** to delete. The workflow requires `packages:write` and repository admin access to each GHCR package. Monitor its logs for permission or cleanup failures.
-
-Verify a released image (adjust repository and digest; use the tag reference in `cosign verify` only if it resolves to the expected digest):
-
-```sh
-IMAGE='ghcr.io/owner/repo-strict@sha256:REPLACE_WITH_64_HEX_DIGEST'
-cosign verify "$IMAGE" \
-  --certificate-identity 'https://github.com/owner/repo/.github/workflows/publish-ghcr.yml@refs/heads/main' \
-  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
-gh attestation verify "oci://$IMAGE" -R owner/repo
-```
-
-For an image published from a `v*` tag, replace `@refs/heads/main` in the Cosign certificate identity with `@refs/tags/vX.Y.Z`. The full SPDX SBOMs, SHA-256 digest manifest and Trivy reports are available in the workflow run's artifacts (30-day retention); Buildx SBOM metadata and signed attestations are attached to the image digest. Verify the custom SBOM digest predicate using `gh attestation verify "oci://$IMAGE" -R owner/repo --predicate-type "https://github.com/owner/repo/attestations/sbom-digests/v1"` and compare its hashes with the downloaded full SBOM files. File-subject provenance attestations can be separately verified by file path. GitHub Artifact Attestations require a public repository on most non-Enterprise plans; for eligible private repositories, the plan must support private attestations.
-
-**Security-update caveats:** `debian:sid` follows Debian *unstable*, so library transitions and temporarily uninstallable packages can break builds. Sid does not receive a separate Debian Security stable-style advisory feed; the apt upgrade check blocks upgrades that remain available but cannot establish a complete CVE inventory. The separately sourced `uv` warrants particular attention. GitHub schedules can be delayed or disabled after prolonged inactivity. A failed build or scan leaves the previous `latest` image intact, **which may still have vulnerabilities**. Monitor Actions failures and image scans, and roll forward image digests on each Podman host. See [SECURITY.md](SECURITY.md).
+See [SECURITY.md](SECURITY.md) for isolation details, image verification and updates.
 
 ## License
 
-The project's scripts, Containerfiles, CI, tests and documentation retain the **MIT License** ([LICENSE](LICENSE)). Debian and bundled DEB packages, including fish, and pipx-installed uv retain their **own upstream licenses**; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The project MIT license does not relicense any upstream software.
+[MIT](LICENSE). Bundled software remains under its upstream licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).

@@ -20,13 +20,13 @@ The Containerfiles do **not** remove Debian's installed upstream license files o
 
 ## Check the actual published image
 
-To list all installed Debian packages and their declared versions, for example:
+To list all installed Debian packages and their declared versions in a published image:
 
 ```sh
-podman run --rm --entrypoint /bin/sh ghcr.io/owner/repo-strict:latest \
-  -c "dpkg-query -W -f='${binary:Package}\t${Version}\n'"
+podman run --rm --entrypoint dpkg-query ghcr.io/rhgkc2yp/safecli-debian-strict:latest \
+  -W -f='${binary:Package}\t${Version}\n'
 ```
 
-Repeat with `repo-usb` and `repo-nested`. Debian package copyright and license notices are usually found under `/usr/share/doc/<package>/copyright`. To inspect the separate uv global pipx installation, run `pipx list --global`; the package metadata and upstream license can be inspected inside that environment.
+Repeat with `safecli-debian-usb` and `safecli-debian-nested`. Debian package copyright and license notices are usually found under `/usr/share/doc/<package>/copyright`. To inspect the separate uv global pipx installation, run `pipx list --global`; the package metadata and upstream license can be inspected inside that environment.
 
 When redistributing images, comply with the relevant upstream licenses' notice, source-offer and redistribution requirements rather than assuming the root MIT license applies to bundled software.
